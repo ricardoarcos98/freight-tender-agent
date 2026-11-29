@@ -13,7 +13,7 @@ import pandas as pd
 import requests
 
 GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
-DEFAULT_MODEL = "gemini-flash-latest"
+DEFAULT_MODEL = "gemini-3.1-flash-lite"
 
 SYSTEM_PROMPT = """Eres el Freight Tender AI Agent del Equipo 4 (Abastecimiento Estratégico). Respondes en español, claro y breve.
 Analizas ofertas de fletes marítimos desde EE. UU. usando EXCLUSIVAMENTE el CONTEXTO JSON que te entrega el motor de reglas.
@@ -81,7 +81,7 @@ def build_context(res, max_skus: int = 400, max_alerts: int = 150, aliases: dict
 
 
 def ask_gemini(api_key: str, question: str, context: str, history: list[dict] | None = None,
-               model: str = DEFAULT_MODEL, timeout: int = 90) -> str:
+               model: str = DEFAULT_MODEL, timeout: int = 30) -> str:
     contents = []
     for m in (history or [])[-8:]:
         contents.append({"role": "user" if m["role"] == "user" else "model", "parts": [{"text": m["content"]}]})
@@ -90,10 +90,13 @@ def ask_gemini(api_key: str, question: str, context: str, history: list[dict] | 
             "generationConfig": {"temperature": 0.2, "maxOutputTokens": 4096}}
     url = GEMINI_URL.format(model=model)
     headers = {"x-goog-api-key": api_key}
-    r = requests.post(url, headers=headers, json=body, timeout=timeout)
-    if r.status_code == 503:
-        time.sleep(2)
-        r = requests.post(url, headers=headers, json=body, timeout=timeout)
+    try:
+        r = requests.post(url, headers=headers, json=body, timeout=(5, timeout))
+        if r.status_code == 503:
+            time.sleep(2)
+            r = requests.post(url, headers=headers, json=body, timeout=(5, timeout))
+    except requests.Timeout:
+        raise RuntimeError("Gemini tardó demasiado en responder. Intenta de nuevo en unos minutos.") from None
     if r.status_code == 429:
         raise RuntimeError("Límite gratuito de Gemini alcanzado (429). Espera un minuto o cambia de modelo.")
     if r.status_code == 503:

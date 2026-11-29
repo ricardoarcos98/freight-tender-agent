@@ -1,0 +1,221 @@
+{
+  "name": "Freight Tender – Agente Gemini",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "freight-tender-agent",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "45e690ef-d86e-4376-84ae-f8d7c4f6a5a5",
+      "name": "Webhook (app Streamlit)",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        -460,
+        -80
+      ],
+      "webhookId": "7888f76b-59c0-4e37-ad6c-97fc494c5e7d"
+    },
+    {
+      "parameters": {
+        "options": {}
+      },
+      "id": "1299ed3b-d307-4831-b296-d52c06fc8d5c",
+      "name": "Chat de prueba",
+      "type": "@n8n/n8n-nodes-langchain.chatTrigger",
+      "typeVersion": 1.1,
+      "position": [
+        -460,
+        140
+      ],
+      "webhookId": "647038ce-a3be-43b8-badc-cca331435da3"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "622f2783-41a4-49bd-9431-ec30c66b4af4",
+              "name": "question",
+              "value": "={{ $json.body?.question ?? $json.chatInput }}",
+              "type": "string"
+            },
+            {
+              "id": "ac2f19df-745a-4d7a-b1c5-9fee15a3f564",
+              "name": "context",
+              "value": "={{ $json.body?.context ?? '' }}",
+              "type": "string"
+            },
+            {
+              "id": "435f4c15-b306-44ad-aedb-9521e61c02af",
+              "name": "sessionId",
+              "value": "={{ $json.body?.sessionId ?? $json.sessionId ?? 'demo' }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "1c85338a-81fb-4390-877b-f9747547d269",
+      "name": "Preparar pregunta",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        -220,
+        20
+      ]
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "={{ $json.question }}",
+        "options": {
+          "systemMessage": "=Eres el Freight Tender AI Agent del Equipo 4 (Abastecimiento Estratégico). Respondes en español, claro y breve.\nAnalizas ofertas de fletes marítimos desde EE. UU. usando EXCLUSIVAMENTE el CONTEXTO JSON que te entrega el motor de reglas.\n\nReglas que debes respetar (Manual Maestro v2.3):\n- NUNCA apruebas, adjudicas ni cambias una adjudicación: recomiendas y alertas; la decisión es humana (G-02, X-03).\n- El ranking es por menor costo comparable entre ofertas válidas. Puerto-puerto: Freight Rate. Puerto-puerta: Freight Rate + DTHC adicional por contenedor (C-02). BL, AES y tiempo de tránsito son informativos (G-05, G-06). La ponderación 50/30/10/10 NO se usa (X-01).\n- Días libres en destino bajo el mínimo y navieras restringidas por SNETOR excluyen la oferta del ranking válido (V-01, V-02). MSC en rutas \"for specific cases\" es condicionada: requiere validación humana del consignatario (V-03, A-02).\n- \"No hay Carrier informado\" sigue en el ranking con aviso amarillo (R-05, A-12). Sin tarifa = \"Sin cotización\", nunca USD 0 (A-11).\n- La diferencia USD se calcula contra la mejor tarifa válida NO condicionada; si no existe: \"Sin referencia\" (A-06, N-13).\n- El reparto de volumen 35/30/25/10 es tarea humana (G-04).\n- No inventes navieras, tarifas, DTHC, fechas ni tiempos de tránsito. Si el contexto no tiene el dato, dilo y sugiere qué validar.\n- Cita el SKU y la regla (ID) cuando expliques un resultado. Usa tablas cortas en markdown cuando compares opciones.\n\nCONTEXTO (JSON del motor de reglas, puede venir vacío si se usa el chat de prueba de n8n):\n{{ $json.context || 'Sin contexto: indica al usuario que procese el tender en la app Streamlit y vuelva a preguntar.' }}"
+        }
+      },
+      "id": "fa53aecb-876a-4629-88b9-4704907ae2d9",
+      "name": "Freight Tender AI Agent",
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 2.2,
+      "position": [
+        20,
+        20
+      ]
+    },
+    {
+      "parameters": {
+        "modelName": "models/gemini-flash-latest",
+        "options": {
+          "temperature": 0.2,
+          "maxOutputTokens": 4096
+        }
+      },
+      "id": "87b2cbf2-b7fa-4529-a2ca-b6f9e5b141ca",
+      "name": "Google Gemini Chat Model",
+      "type": "@n8n/n8n-nodes-langchain.lmChatGoogleGemini",
+      "typeVersion": 1,
+      "position": [
+        -60,
+        240
+      ]
+    },
+    {
+      "parameters": {
+        "sessionIdType": "customKey",
+        "sessionKey": "={{ $json.sessionId }}",
+        "contextWindowLength": 6
+      },
+      "id": "b025b84c-f0e9-4ff6-b66f-bce63694e72d",
+      "name": "Memoria de la conversación",
+      "type": "@n8n/n8n-nodes-langchain.memoryBufferWindow",
+      "typeVersion": 1.3,
+      "position": [
+        120,
+        240
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { \"answer\": $json.output } }}",
+        "options": {}
+      },
+      "id": "b60256e9-4c60-4d44-af29-e8f0a19c751b",
+      "name": "Responder a la app",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        380,
+        20
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## Freight Tender – Agente Gemini\nRecibe `question`, `context` (JSON del motor de reglas) y `sessionId` desde la app Streamlit.\n\n1. Abre **Google Gemini Chat Model** y crea la credencial con tu API key gratuita de https://aistudio.google.com/apikey\n2. **Publish** el flujo y copia la *Production URL* del Webhook en los Secrets de Streamlit (`N8N_WEBHOOK_URL`).\n\nLa IA explica y responde; **no adjudica** (G-02). El ranking lo calcula el motor en Python.",
+        "height": 300,
+        "width": 420
+      },
+      "id": "7222faa1-cb41-46c5-86b5-74f5ff1e2235",
+      "name": "Nota",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -520,
+        -420
+      ]
+    }
+  ],
+  "connections": {
+    "Webhook (app Streamlit)": {
+      "main": [
+        [
+          {
+            "node": "Preparar pregunta",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Chat de prueba": {
+      "main": [
+        [
+          {
+            "node": "Preparar pregunta",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Preparar pregunta": {
+      "main": [
+        [
+          {
+            "node": "Freight Tender AI Agent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Freight Tender AI Agent": {
+      "main": [
+        [
+          {
+            "node": "Responder a la app",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Google Gemini Chat Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Freight Tender AI Agent",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Memoria de la conversación": {
+      "ai_memory": [
+        [
+          {
+            "node": "Freight Tender AI Agent",
+            "type": "ai_memory",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  }
+}

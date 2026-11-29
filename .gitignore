@@ -1,0 +1,10 @@
+__pycache__/
+*.pyc
+.pytest_cache/
+.streamlit/secrets.toml
+tests/_data/
+# Nunca subir cotizaciones reales ni comparativos generados (confidenciales, N-26)
+*.xlsx
+*.xls
+*.xlsm
+!tests/fixtures/*.xlsx

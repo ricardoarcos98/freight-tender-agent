@@ -17,7 +17,8 @@ from ft_engine.ai import DEFAULT_MODEL, ask_gemini, ask_n8n, build_context, list
 from ft_engine.config import MSG, OFFER_REQUIRED
 from ft_engine.engine import Settings
 from ft_engine.loader import read_state, read_workbook
-from ft_engine.outputs import DISCLAIMER, changes_to_excel, dashboard_html, detail_sheet, main_sheet, other_sheet, to_excel, top50
+from ft_engine.outputs import (DISCLAIMER, changes_to_excel, dashboard_html, detail_sheet, exercise_conclusion,
+                               main_sheet, other_sheet, to_excel, top50)
 from ft_engine.parsers import parse_filename, quarter_bounds
 from ft_engine.pipeline import OfferFile, run
 
@@ -367,6 +368,10 @@ with tab_dl:
         st.info("Procesa un tender en la pestaña 1.")
     else:
         stamp = dt.datetime.now().strftime("%Y%m%d_%H%M")
+        st.subheader("Conclusión del ejercicio")
+        st.caption(f"Vigencia evaluada: {res.settings.period_start:%d/%m/%Y} – {res.settings.period_end:%d/%m/%Y}")
+        for label, text in exercise_conclusion(res).items():
+            st.markdown(f"**{label}**  \n{text}")
         st.markdown("Tres entregables independientes (N-24). El Excel incluye **todas** las rutas y la hoja «Historial Ofertas», "
                     "que permite cargarlo después como *comparativo previo* junto con nuevas versiones.")
         c = st.columns(3)

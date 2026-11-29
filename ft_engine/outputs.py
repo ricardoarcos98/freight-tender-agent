@@ -150,6 +150,40 @@ def summary_sheet(res) -> pd.DataFrame:
     return df, provdf
 
 
+def exercise_conclusion(res) -> dict[str, str]:
+    """Resume la corrida con los resultados del motor y sus alertas vigentes."""
+    states = res.skus["color"].value_counts()
+    eligibility = res.offers["elig_code"].value_counts()
+    data_rules = {"I-01/I-02", "I-03", "I-05", "I-06", "V-07", "N-04"}
+    data_issues = res.alerts.loc[res.alerts["regla"].isin(data_rules), "sku"].nunique()
+    critical_changes = res.change_alerts.loc[res.change_alerts["tipo"].eq("Crítica"), "sku"].nunique()
+    recommended = states.get("green", 0)
+    red = states.get("red", 0)
+    pending = states.get("yellow", 0)
+    unquoted = states.get("grey", 0)
+    conditioned = eligibility.get("conditional", 0)
+    excluded = eligibility.get("excluded", 0)
+    if res.changes.empty:
+        version_scope = "La corrida carece de cambios comparables entre versiones."
+    else:
+        version_scope = f"Se registraron {len(res.changes)} cambios o comparaciones entre versiones."
+    return {
+        "Aciertos": f"El motor evaluó las rutas del tender ({len(res.skus)}) e identificó las que tienen una recomendación válida ({recommended}).",
+        "Errores e incumplimientos detectados": (
+            f"Alternativas excluidas ({excluded}), SKU con datos faltantes o inconsistentes ({data_issues}) y SKU con cambios críticos ({critical_changes}). "
+            "Las alertas y el reporte de cambios identifican las reglas aplicadas."
+        ),
+        "Limitaciones": (
+            f"Rutas sin cotización ({unquoted}), pendientes de validación ({pending}) y sin oferta válida sin condiciones ({red}). "
+            f"{version_scope} El resultado depende de los archivos cargados y requiere contraste con las fuentes."
+        ),
+        "Supervisión humana": (
+            f"El equipo debe revisar las ofertas condicionadas ({conditioned}) y atender los casos pendientes o sin opción válida. "
+            "La aprobación, la adjudicación y la distribución del volumen corresponden al equipo (G-02, G-04)."
+        ),
+    }
+
+
 def detail_sheet(res) -> pd.DataFrame:
     o = res.offers.copy()
     cols = {"sku": "SKU", "position": "Posición", "provider": "Agente de carga", "version": "Versión", "carrier": "Naviera",
@@ -210,6 +244,14 @@ def to_excel(res) -> bytes:
                     c.font = Font(bold=True, color="FFFFFF")
                     c.fill = _fill("1F3864")
             ws.cell(row=r0 - 1, column=1, value="Desempeño por proveedor").font = Font(bold=True)
+        conclusion_row = ws.max_row + 2
+        ws.cell(row=conclusion_row, column=1, value="Conclusión del ejercicio").font = Font(bold=True, size=12)
+        for row, (label, text) in enumerate(exercise_conclusion(res).items(), start=conclusion_row + 1):
+            ws.cell(row=row, column=1, value=label).font = Font(bold=True)
+            ws.merge_cells(start_row=row, start_column=2, end_row=row, end_column=9)
+            cell = ws.cell(row=row, column=2, value=text)
+            cell.alignment = Alignment(wrap_text=True, vertical="center")
+            ws.row_dimensions[row].height = 42
         ws.auto_filter.ref = None
         wb[STATE_SHEET].sheet_state = "visible"
         legend = wb.create_sheet("Leyenda")

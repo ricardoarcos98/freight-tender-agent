@@ -7,6 +7,7 @@ from __future__ import annotations
 import json
 import math
 import re
+import time
 
 import pandas as pd
 import requests
@@ -87,11 +88,16 @@ def ask_gemini(api_key: str, question: str, context: str, history: list[dict] | 
     contents.append({"role": "user", "parts": [{"text": f"CONTEXTO (JSON del motor):\n{context}\n\nPREGUNTA: {question}"}]})
     body = {"systemInstruction": {"parts": [{"text": SYSTEM_PROMPT}]}, "contents": contents,
             "generationConfig": {"temperature": 0.2, "maxOutputTokens": 4096}}
-    r = requests.post(GEMINI_URL.format(model=model), headers={"x-goog-api-key": api_key}, json=body, timeout=timeout)
+    url = GEMINI_URL.format(model=model)
+    headers = {"x-goog-api-key": api_key}
+    r = requests.post(url, headers=headers, json=body, timeout=timeout)
+    if r.status_code == 503:
+        time.sleep(2)
+        r = requests.post(url, headers=headers, json=body, timeout=timeout)
     if r.status_code == 429:
         raise RuntimeError("Límite gratuito de Gemini alcanzado (429). Espera un minuto o cambia de modelo.")
     if r.status_code == 503:
-        raise RuntimeError("Gemini no está disponible temporalmente (503). Vuelve a intentarlo en unos minutos.")
+        raise RuntimeError("Gemini sigue sin responder después de un reintento (503). Vuelve a intentarlo en unos minutos.")
     if r.status_code >= 400:
         raise RuntimeError(f"Gemini respondió con HTTP {r.status_code}. Revisa la clave y el modelo configurado.")
     data = r.json()

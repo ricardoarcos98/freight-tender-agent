@@ -72,7 +72,8 @@ with st.sidebar:
     backend = st.radio("Motor de respuesta", ["Gemini directo", "n8n (webhook)"], horizontal=False)
     api_key = secret("GEMINI_API_KEY") or st.text_input("Gemini API key", type="password",
                                                         help="Gratis en https://aistudio.google.com/apikey")
-    model = st.text_input("Modelo Gemini", secret("GEMINI_MODEL", DEFAULT_MODEL))
+    model = st.text_input("Modelo Gemini", secret("GEMINI_MODEL", DEFAULT_MODEL),
+                          help="Si Gemini responde con un error 503, la app reintenta una vez automáticamente.")
     if api_key and st.button("Probar Gemini / ver modelos"):
         try:
             ms = list_gemini_models(api_key)
@@ -341,14 +342,20 @@ with tab_ai:
                         else:
                             if not api_key:
                                 raise RuntimeError("Falta la Gemini API key (barra lateral o secrets).")
+                            exchanges = zip(ss.chat[:-1:2], ss.chat[1::2])
                             history = [{**message, "content": replace_names(message["content"], ss.alias)}
-                                       for message in ss.chat[:-1]]
+                                       for user_message, reply in exchanges
+                                       if not reply.get("failed", reply["content"].startswith("⚠️ "))
+                                       for message in (user_message, reply)]
                             ans = ask_gemini(api_key, q_send, ss.ctx, history, model=model)
                         ans = replace_names(ans, {alias: name for name, alias in ss.alias.items()})
                     except Exception as e:
                         ans = f"⚠️ {e}"
+                        failed = True
+                    else:
+                        failed = False
                 st.markdown(ans)
-            ss.chat.append({"role": "assistant", "content": ans})
+            ss.chat.append({"role": "assistant", "content": ans, "failed": failed})
         if ss.chat and st.button("Limpiar conversación"):
             ss.chat = []
             st.rerun()

@@ -6,12 +6,14 @@ Motor de reglas determinístico (Manual Maestro v2.3) + agente conversacional co
 from __future__ import annotations
 
 import datetime as dt
+import os
 import uuid
 
 import pandas as pd
 import streamlit as st
+from streamlit.errors import StreamlitSecretNotFoundError
 
-from ft_engine.ai import DEFAULT_MODEL, ask_gemini, ask_n8n, build_context, list_gemini_models
+from ft_engine.ai import DEFAULT_MODEL, ask_gemini, ask_n8n, build_context, list_gemini_models, replace_names
 from ft_engine.config import MSG, OFFER_REQUIRED
 from ft_engine.engine import Settings
 from ft_engine.loader import read_state, read_workbook
@@ -28,9 +30,9 @@ KEY_LABELS = {"sku": "SKU / ID_LEVEL", "rate": "Freight Rate", "carrier": "Carri
 
 def secret(name, default=""):
     try:
-        return st.secrets.get(name, default)
-    except Exception:  # sin secrets.toml en local
-        return default
+        return st.secrets.get(name, os.getenv(name, default))
+    except StreamlitSecretNotFoundError:
+        return os.getenv(name, default)
 
 
 # ------------------------------------------------------------------ acceso opcional con contraseña
@@ -91,7 +93,6 @@ tab_load, tab_cmp, tab_dash, tab_chg, tab_ai, tab_dl = st.tabs(
     ["1 · Cargar archivos", "2 · Comparativo por SKU", "3 · Dashboard Top 50", "4 · Cambios y alertas", "5 · Agente IA (Gemini)", "6 · Descargas"])
 
 
-@st.cache_data(show_spinner=False)
 def _sheets(data: bytes, name: str):
     sheets, notes = read_workbook(data, name)
     return [(s.sheet, s.mapping, s.unmapped, list(s.df.columns)) for s in sheets], notes
@@ -106,16 +107,22 @@ with tab_load:
                                  accept_multiple_files=True)
 
     prev_versions = {}
+    invalid_previous = False
     if prev_up:
-        stt = read_state(prev_up.getvalue())
-        if stt is None:
-            st.error("Ese archivo no contiene la hoja «Historial Ofertas»: súbelo como cotización o tender.")
-        else:
+        try:
+            stt = read_state(prev_up.getvalue())
+            if stt is None:
+                raise ValueError("Falta la hoja «Historial Ofertas».")
             g = stt.groupby("provider")["version_num"].apply(lambda s: sorted({int(float(x)) for x in s}))
+        except Exception as e:
+            invalid_previous = True
+            st.error(f"No se pudo leer el comparativo previo «{prev_up.name}». {e}")
+        else:
             prev_versions = g.to_dict()
             st.info("Historial previo: " + " · ".join(f"{p}: V{', V'.join(map(str, v))}" for p, v in prev_versions.items()))
 
     meta_df = None
+    invalid_offers = False
     if offer_ups:
         known = main_agents + list(prev_versions)
         rows = []
@@ -138,7 +145,12 @@ with tab_load:
         # ---- verificación de columnas (N-03)
         with st.expander("🔎 Estructura detectada en cada archivo (N-03)", expanded=False):
             for f in offer_ups:
-                info, notes = _sheets(f.getvalue(), f.name)
+                try:
+                    info, notes = _sheets(f.getvalue(), f.name)
+                except Exception as e:
+                    invalid_offers = True
+                    st.error(f"No se pudo leer la cotización «{f.name}». {e}")
+                    continue
                 for n in notes:
                     st.caption(n)
                 for sheet, mapping, unmapped, cols in info:
@@ -174,7 +186,9 @@ with tab_load:
     for p in problems:
         st.warning(p)
 
-    go = st.button("▶️ Procesar tender", type="primary", disabled=not tender_up or (not offer_ups and not prev_up) or bool(problems))
+    go = st.button("▶️ Procesar tender", type="primary", disabled=(
+        not tender_up or not (offer_ups or prev_up) or invalid_previous or invalid_offers or bool(problems)
+    ))
     if go:
         files = []
         for f in offer_ups or []:
@@ -293,15 +307,11 @@ with tab_ai:
         st.info("Procesa un tender en la pestaña 1 para que el agente tenga contexto.")
     else:
         if "ctx" not in ss or ss.get("ctx_anon") != anonymize:
-            ctx = build_context(res)
             alias = {}
             if anonymize:
-                provs = sorted(set(res.offers["provider"]), key=len, reverse=True)
-                for i, p in enumerate(sorted(set(res.offers["provider"]))):
-                    alias[p] = f"Agente_{chr(65 + i)}"
-                for p in provs:
-                    ctx = ctx.replace(f'"{p}"', f'"{alias[p]}"').replace(f"{p} ", f"{alias[p]} ").replace(f" {p}", f" {alias[p]}")
-            ss.ctx, ss.alias, ss.ctx_anon = ctx, alias, anonymize
+                providers = set(res.offers["provider"]).union(res.settings.main_agents)
+                alias = {provider: f"Agente_{i}" for i, provider in enumerate(sorted(providers), start=1)}
+            ss.ctx, ss.alias, ss.ctx_anon = build_context(res, aliases=alias), alias, anonymize
         st.caption(f"Contexto enviado: ~{len(ss.ctx) // 4:,} tokens · motor: {backend}"
                    + (" · proveedores anonimizados: " + ", ".join(f"{v}={k}" for k, v in ss.alias.items()) if ss.alias else ""))
         quick = st.columns(4)
@@ -323,9 +333,7 @@ with tab_ai:
             with st.chat_message("assistant"):
                 with st.spinner("Pensando…"):
                     try:
-                        q_send = question
-                        for real, al_ in ss.alias.items():
-                            q_send = q_send.replace(real, al_)
+                        q_send = replace_names(question, ss.alias)
                         if backend.startswith("n8n"):
                             if not n8n_url:
                                 raise RuntimeError("Configura la URL del webhook de n8n en la barra lateral.")
@@ -333,9 +341,10 @@ with tab_ai:
                         else:
                             if not api_key:
                                 raise RuntimeError("Falta la Gemini API key (barra lateral o secrets).")
-                            ans = ask_gemini(api_key, q_send, ss.ctx, ss.chat[:-1], model=model)
-                        for real, al_ in ss.alias.items():
-                            ans = ans.replace(al_, real)
+                            history = [{**message, "content": replace_names(message["content"], ss.alias)}
+                                       for message in ss.chat[:-1]]
+                            ans = ask_gemini(api_key, q_send, ss.ctx, history, model=model)
+                        ans = replace_names(ans, {alias: name for name, alias in ss.alias.items()})
                     except Exception as e:
                         ans = f"⚠️ {e}"
                 st.markdown(ans)

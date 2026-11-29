@@ -80,6 +80,8 @@ def run(tender_file: tuple[bytes, str], offer_files: list[OfferFile], settings: 
             uid += len(recs)
             records += recs
             notes.append(f"«{f.name}» → {f.provider} V{f.version_num}, hoja «{sh.sheet}»: {len(recs)} alternativas.")
+    if not records:
+        raise ValueError("No se encontraron filas de cotización ni ofertas en el historial. " + " ".join(notes))
     current, history = assemble(records)
     offers, skus, alerts = evaluate(current, tender, settings, history)
     changes = change_report(records)

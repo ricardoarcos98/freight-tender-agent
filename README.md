@@ -42,18 +42,10 @@ El Excel incluye la hoja **Historial Ofertas**. Si lo subes después como *compa
 
 ## Desplegar gratis (GitHub + Streamlit Community Cloud)
 
-1. **API key de Gemini (gratis):** entra a https://aistudio.google.com/apikey y elige *Create API key*.
-2. **GitHub:** crea un repositorio, idealmente privado, por ejemplo `freight-tender-agent`, y sube el contenido de esta carpeta. Para subirlo desde la terminal:
-   ```bash
-   git init && git add . && git commit -m "Freight Tender AI Agent"
-   git branch -M main
-   git remote add origin https://github.com/<tu-usuario>/freight-tender-agent.git
-   git push -u origin main
-   ```
-   El `.gitignore` excluye todos los `.xlsx`, así que las cotizaciones reales no se suben (N-26).
-3. **Streamlit Community Cloud:** entra a https://share.streamlit.io, inicia sesión con GitHub y elige *Create app*. Selecciona el repo, la rama `main` y el archivo `app.py`.
-4. En *Advanced settings → Secrets*, pega el contenido de `.streamlit/secrets.toml.example` con tu key. Te recomiendo poner también `APP_PASSWORD`, porque la URL es pública.
-5. Comparte la URL `https://<algo>.streamlit.app`. El profesor no tiene que instalar nada. Cada `git push` redespliega la app sola.
+1. Inicia sesión en [Streamlit Community Cloud](https://share.streamlit.io) con GitHub. Conecta el acceso al repositorio privado desde la configuración de cuentas vinculadas.
+2. En *Create app*, selecciona `ricardoarcos98/freight-tender-agent`, la rama `main` y `app.py` como archivo principal.
+3. En *Advanced settings → Secrets*, usa `.streamlit/secrets.toml.example` como plantilla y configura `GEMINI_API_KEY` con una clave de [Google AI Studio](https://aistudio.google.com/apikey). El comparativo y las descargas funcionan sin configurar Gemini.
+4. Tras el despliegue, invita a quienes deban entrar desde las opciones de uso compartido de Streamlit. Cada cambio en `main` se despliega automáticamente.
 
 ### n8n (opcional)
 1. Importa `n8n/freight_tender_agente_gemini.json` o usa el flujo **Freight Tender – Agente Gemini** que ya está en tu n8n.
@@ -65,8 +57,11 @@ El Excel incluye la hoja **Historial Ofertas**. Si lo subes después como *compa
 ```bash
 pip install -r requirements.txt
 streamlit run app.py
-python -m pytest -q          # pruebas con datos SIMULADOS (tests/make_sample_data.py)
 ```
+
+Para probar con datos simulados, ejecuta `python tests/make_sample_data.py tests/_data`. En la app elige trimestre 3 de 2026 y sube el archivo marcado como `Tender` junto con las cotizaciones. Confirma V1 para las primeras ofertas de TVS y UC. Si incluyes `TVS_3rd Round.xlsx`, indica V2 y actualización *Completa*.
+
+Para ejecutar las pruebas del motor, instala `pytest` y ejecuta `python -m pytest -q`.
 
 ## Privacidad
 - En el plan gratuito de Gemini, Google puede usar los datos enviados para mejorar sus productos. Por eso la app **anonimiza los nombres de los proveedores** antes de enviarlos a la IA, una opción que viene activada. Antes de enviar tarifas reales, confirma que la autorización académica lo permite (N-26).

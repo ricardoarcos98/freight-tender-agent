@@ -5,6 +5,8 @@ No recalcula ranking, no inventa datos y no adjudica (G-02, sección 18 del manu
 from __future__ import annotations
 
 import json
+import math
+import re
 
 import pandas as pd
 import requests
@@ -27,7 +29,28 @@ Reglas que debes respetar (Manual Maestro v2.3):
 """
 
 
-def build_context(res, max_skus: int = 400, max_alerts: int = 150) -> str:
+def replace_names(text: str, names: dict[str, str]) -> str:
+    if not names:
+        return text
+    alternatives = "|".join(re.escape(name) for name in sorted(names, key=len, reverse=True))
+    lookup = {name.lower(): replacement for name, replacement in names.items()}
+    return re.sub(rf"(?<![^\W_])(?:{alternatives})(?![^\W_])",
+                  lambda match: lookup.get(match.group().lower(), match.group()), text, flags=re.IGNORECASE)
+
+
+def _context_values(value, aliases):
+    if isinstance(value, dict):
+        return {key: _context_values(item, aliases) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_context_values(item, aliases) for item in value]
+    if isinstance(value, str):
+        return aliases.get(value, replace_names(value, aliases))
+    if isinstance(value, float) and not math.isfinite(value):
+        return None
+    return value
+
+
+def build_context(res, max_skus: int = 400, max_alerts: int = 150, aliases: dict[str, str] | None = None) -> str:
     """Resumen compacto en JSON para el modelo (cabe holgado en la ventana de Gemini)."""
     s, o = res.skus, res.offers
     skus = []
@@ -53,7 +76,7 @@ def build_context(res, max_skus: int = 400, max_alerts: int = 150) -> str:
     ch = res.changes.head(150).to_dict("records") if not res.changes.empty else []
     al = pd.concat([res.change_alerts, res.alerts]).head(max_alerts).to_dict("records")
     ctx = {"resumen": summary, "skus": skus, "cambios_entre_versiones": ch, "alertas": al}
-    return json.dumps(ctx, ensure_ascii=False, default=str)
+    return json.dumps(_context_values(ctx, aliases or {}), ensure_ascii=False, default=str, allow_nan=False)
 
 
 def ask_gemini(api_key: str, question: str, context: str, history: list[dict] | None = None,
@@ -64,20 +87,26 @@ def ask_gemini(api_key: str, question: str, context: str, history: list[dict] | 
     contents.append({"role": "user", "parts": [{"text": f"CONTEXTO (JSON del motor):\n{context}\n\nPREGUNTA: {question}"}]})
     body = {"systemInstruction": {"parts": [{"text": SYSTEM_PROMPT}]}, "contents": contents,
             "generationConfig": {"temperature": 0.2, "maxOutputTokens": 4096}}
-    r = requests.post(GEMINI_URL.format(model=model), params={"key": api_key}, json=body, timeout=timeout)
+    r = requests.post(GEMINI_URL.format(model=model), headers={"x-goog-api-key": api_key}, json=body, timeout=timeout)
     if r.status_code == 429:
         raise RuntimeError("Límite gratuito de Gemini alcanzado (429). Espera un minuto o cambia de modelo.")
+    if r.status_code == 503:
+        raise RuntimeError("Gemini no está disponible temporalmente (503). Vuelve a intentarlo en unos minutos.")
     if r.status_code >= 400:
-        raise RuntimeError(f"Gemini respondió {r.status_code}: {r.text[:400]}")
+        raise RuntimeError(f"Gemini respondió con HTTP {r.status_code}. Revisa la clave y el modelo configurado.")
     data = r.json()
-    try:
-        return "".join(p.get("text", "") for p in data["candidates"][0]["content"]["parts"])
-    except (KeyError, IndexError):
-        return f"Gemini no devolvió texto (motivo: {data.get('promptFeedback') or data.get('candidates', [{}])[0].get('finishReason')})."
+    candidate = (data.get("candidates") or [{}])[0]
+    parts = candidate.get("content", {}).get("parts", [])
+    answer = "".join(part.get("text", "") for part in parts if not part.get("thought"))
+    if not answer:
+        reason = data.get("promptFeedback", {}).get("blockReason") or candidate.get("finishReason")
+        raise RuntimeError(f"Gemini no devolvió texto ({reason or 'sin detalle'}).")
+    return answer
 
 
 def list_gemini_models(api_key: str) -> list[str]:
-    r = requests.get("https://generativelanguage.googleapis.com/v1beta/models", params={"key": api_key, "pageSize": 200}, timeout=30)
+    r = requests.get("https://generativelanguage.googleapis.com/v1beta/models",
+                     headers={"x-goog-api-key": api_key}, params={"pageSize": 200}, timeout=30)
     r.raise_for_status()
     return sorted(m["name"].split("/")[-1] for m in r.json().get("models", [])
                   if "generateContent" in m.get("supportedGenerationMethods", []) and "gemini" in m["name"])
